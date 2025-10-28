@@ -26,3 +26,6 @@ module.exports =
     cwd: '..'
     src: ['COPYING', 'AUTHORS']
     dest: 'build/'
+  service_worker:
+    src: 'src/js/service-worker.js'
+    dest: 'build/service-worker.js'

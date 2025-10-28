@@ -4,5 +4,8 @@ module.exports = (grunt) ->
 
   grunt.registerTask 'chromium-manifest', ->
     manifest = grunt.file.readJSON('overlay/manifest.json')
+    # Remove downloads permission for Chromium (optional for MV3)
     manifest.permissions = manifest.permissions.filter (p) -> p != 'downloads'
-    grunt.file.write('tmp/manifest.json', JSON.stringify(manifest))
+    # Remove Firefox-specific applications field
+    delete manifest.applications
+    grunt.file.write('tmp/manifest.json', JSON.stringify(manifest, null, 2))
