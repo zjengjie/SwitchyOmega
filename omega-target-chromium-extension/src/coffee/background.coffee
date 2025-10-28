@@ -5,22 +5,26 @@ Promise.longStackTraces()
 OmegaTargetCurrent.Log = Object.create(OmegaTargetCurrent.Log)
 Log = OmegaTargetCurrent.Log
 
-_writeLogToLocalStorage = (content) ->
-  try
-    localStorage['log'] += content
-  catch _
-    # Maybe we have reached our limit here. See #1288. Try trimming it.
-    localStorage['log'] = content
+# Log storage migrated to chrome.storage.session for Manifest V3 Service Worker compatibility
+_writeLogToStorage = (content) ->
+  chrome.storage.session.get(['log']).then (result) ->
+    currentLog = result.log || ''
+    try
+      chrome.storage.session.set({log: currentLog + content}).catch (err) ->
+        # Maybe we have reached our limit here. See #1288. Try trimming it.
+        chrome.storage.session.set({log: content})
+    catch _
+      chrome.storage.session.set({log: content})
 
 Log.log = (args...) ->
   console.log(args...)
   content = args.map(Log.str.bind(Log)).join(' ') + '\n'
-  _writeLogToLocalStorage(content)
+  _writeLogToStorage(content)
 Log.error = (args...) ->
   console.error(args...)
   content = args.map(Log.str.bind(Log)).join(' ')
-  localStorage['logLastError'] = content
-  _writeLogToLocalStorage('ERROR: ' + content + '\n')
+  chrome.storage.session.set({logLastError: content})
+  _writeLogToStorage('ERROR: ' + content + '\n')
 
 unhandledPromises = []
 unhandledPromisesId = []
@@ -37,18 +41,18 @@ Promise.onUnhandledRejectionHandled (promise) ->
   unhandledPromisesId.splice(index, 1)
 
 iconCache = {}
-drawContext = null
 drawError = null
 drawIcon = (resultColor, profileColor) ->
   cacheKey = "omega+#{resultColor ? ''}+#{profileColor}"
   icon = iconCache[cacheKey]
   return icon if icon
   try
-    if not drawContext?
-      drawContext = document.getElementById('canvas-icon').getContext('2d')
-
     icon = {}
     for size in [16, 19, 24, 32, 38]
+      # Use OffscreenCanvas for Manifest V3 Service Worker compatibility
+      canvas = new OffscreenCanvas(size, size)
+      drawContext = canvas.getContext('2d')
+      
       drawContext.scale(size, size)
       drawContext.clearRect(0, 0, 1, 1)
       if resultColor?
@@ -170,13 +174,15 @@ actionForUrl = (url) ->
 
 
 storage = new OmegaTargetCurrent.Storage('local')
-state = new OmegaTargetCurrent.BrowserStorage(localStorage, 'omega.local.')
+# Use chrome.storage.session for Service Worker state persistence (Manifest V3)
+state = new OmegaTargetCurrent.BrowserStorage()
 
 if chrome?.storage?.sync or browser?.storage?.sync
   syncStorage = new OmegaTargetCurrent.Storage('sync')
   sync = new OmegaTargetCurrent.OptionsSync(syncStorage)
-  if localStorage['omega.local.syncOptions'] != '"sync"'
-    sync.enabled = false
+  chrome.storage.session.get(['syncOptions']).then (result) ->
+    if result.syncOptions != '"sync"'
+      sync.enabled = false
   sync.transformValue = OmegaTargetCurrent.Options.transformValueForSync
 
 proxyImpl = OmegaTargetCurrent.proxy.getProxyImpl(Log)
@@ -212,7 +218,7 @@ options._inspect = new OmegaTargetCurrent.Inspect (url, tab) ->
 
     title = chrome.i18n.getMessage('browserAction_titleInspect', urlDisp) + '\n'
     title += action.title
-    chrome.browserAction.setTitle(title: title, tabId: tab.id)
+    chrome.action.setTitle(title: title, tabId: tab.id)
     tabs.setTabBadge(tab, {
       text: '#'
       color: action.resultColor
@@ -318,14 +324,15 @@ encodeError = (obj) ->
     obj
 
 refreshActivePageIfEnabled = ->
-  return if localStorage['omega.local.refreshOnProfileChange'] == 'false'
-  chrome.tabs.query {active: true, lastFocusedWindow: true}, (tabs) ->
-    url = tabs[0].url
-    return if not url
-    return if url.substr(0, 6) == 'chrome'
-    return if url.substr(0, 6) == 'about:'
-    return if url.substr(0, 4) == 'moz-'
-    chrome.tabs.reload(tabs[0].id, {bypassCache: true})
+  chrome.storage.session.get(['refreshOnProfileChange']).then (result) ->
+    return if result.refreshOnProfileChange == 'false'
+    chrome.tabs.query {active: true, lastFocusedWindow: true}, (tabs) ->
+      url = tabs[0].url
+      return if not url
+      return if url.substr(0, 6) == 'chrome'
+      return if url.substr(0, 6) == 'about:'
+      return if url.substr(0, 4) == 'moz-'
+      chrome.tabs.reload(tabs[0].id, {bypassCache: true})
 
 chrome.runtime.onMessage.addListener (request, sender, respond) ->
   return unless request and request.method
